@@ -1,6 +1,6 @@
 [package]
 name = "telsiz"
-version = "0.1.0"
+version = "0.1.1"
 edition = "2024"
 rust-version = "1.95"
 description = "Küçük arkadaş grupları için sesli, görüntülü, yazılı görüşme"
@@ -85,6 +85,7 @@ features = [
   "Win32_System_Threading",
   "Win32_System_Time",
   "Win32_System_Variant",
+  "Win32_UI_WindowsAndMessaging",
 ]
 
 [target.'cfg(windows)'.build-dependencies]

@@ -127,12 +127,28 @@ impl GraphicsCaptureApiHandler for Grab {
     }
 }
 
+/// Tüm ekran paylaşılırken kendi penceremiz yayında görünmesin (iç içe ayna).
+fn hide_self(on: bool) {
+    use windows::Win32::{
+        Foundation::HWND,
+        UI::WindowsAndMessaging::{SetWindowDisplayAffinity, WDA_EXCLUDEFROMCAPTURE, WDA_NONE},
+    };
+    let me = std::process::id();
+    for w in Window::enumerate().unwrap_or_default() {
+        if w.process_id().is_ok_and(|p| p == me) {
+            // Windows 10 2004'ten eskisinde desteklenmez; o zaman ayna kalır.
+            let _ = unsafe { SetWindowDisplayAffinity(HWND(w.as_raw_hwnd()), if on { WDA_EXCLUDEFROMCAPTURE } else { WDA_NONE }) };
+        }
+    }
+}
+
 pub struct ScreenSource {
     enc: Arc<Encoder>,
     native: (u32, u32, u32),
     stop: Arc<AtomicBool>,
     ctl: Option<CaptureControl<Grab, anyhow::Error>>,
     _snd: Option<Loopback>,
+    hidden: bool,
 }
 
 impl ScreenSource {
@@ -188,7 +204,11 @@ impl ScreenSource {
             _ => bail!("geçersiz kaynak"),
         };
         let snd = sinks.audio.is_some().then(|| Loopback::start(sinks, pid));
-        Ok(Self { enc, native, stop, ctl: Some(ctl), _snd: snd })
+        let hidden = matches!(t, Target::Display(_));
+        if hidden {
+            hide_self(true);
+        }
+        Ok(Self { enc, native, stop, ctl: Some(ctl), _snd: snd, hidden })
     }
 }
 
@@ -212,6 +232,9 @@ impl Source for ScreenSource {
 
 impl Drop for ScreenSource {
     fn drop(&mut self) {
+        if self.hidden {
+            hide_self(false);
+        }
         self.stop.store(true, Ordering::Relaxed);
         if let Some(c) = self.ctl.take() {
             std::thread::spawn(move || {

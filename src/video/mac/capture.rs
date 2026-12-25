@@ -133,9 +133,14 @@ define_class!(
                 }
             } else if ty == SCStreamOutputType::Audio
                 && let Some(f) = &self.ivars().sinks.audio
-                && let Some(v) = unsafe { pcm(sb) }
             {
-                f(&v);
+                match unsafe { pcm(sb) } {
+                    Ok(v) => f(&v),
+                    Err(e) => {
+                        static ONCE: std::sync::Once = std::sync::Once::new();
+                        ONCE.call_once(|| log::warn!("bilgisayar sesi okunamadı: {e}"));
+                    }
+                }
             }
         }
     }
@@ -152,7 +157,7 @@ define_class!(
 );
 
 /// SCK sesi kanal başına ayrı float düzlem verir; iç içe stereoya çevir.
-unsafe fn pcm(sb: &CMSampleBuffer) -> Option<Vec<f32>> {
+unsafe fn pcm(sb: &CMSampleBuffer) -> Result<Vec<f32>> {
     #[repr(C)]
     struct List {
         n: u32,
@@ -172,21 +177,21 @@ unsafe fn pcm(sb: &CMSampleBuffer) -> Option<Vec<f32>> {
         );
         let _keep = std::ptr::NonNull::new(bb).map(|b| CFRetained::from_raw(b));
         if r != 0 || l.n == 0 {
-            return None;
+            bail!("durum {r}, {} tampon", l.n);
         }
         let ch = |i: usize| {
             let b = &l.b[i];
             (!b.mData.is_null()).then(|| std::slice::from_raw_parts(b.mData.cast::<f32>(), b.mDataByteSize as usize / 4))
         };
-        let a = ch(0)?;
+        let a = ch(0).context("boş")?;
         if l.n == 1 {
-            return Some(match l.b[0].mNumberChannels {
+            return Ok(match l.b[0].mNumberChannels {
                 1 => a.iter().flat_map(|x| [*x, *x]).collect(),
                 _ => a.to_vec(),
             });
         }
-        let b = ch(1)?;
-        Some(a.iter().zip(b).flat_map(|(x, y)| [*x, *y]).collect())
+        let b = ch(1).context("boş")?;
+        Ok(a.iter().zip(b).flat_map(|(x, y)| [*x, *y]).collect())
     }
 }
 

@@ -232,17 +232,22 @@ mod tests {
     /// Gerçek ekranı yakalayıp kodlar, çözer. Ekran izni yoksa atlar.
     #[test]
     fn real_screen_roundtrip() {
+        let _ = tracing_subscriber::fmt().with_test_writer().try_init();
         let Ok(v) = list_screens() else {
             println!("ekran izni yok, atlandı");
             return;
         };
         let got = Arc::new(Mutex::new(Vec::<Encoded>::new()));
-        let snd = Arc::new(Mutex::new(0usize));
+        let snd = Arc::new(Mutex::new((0usize, 0f32)));
         let (g, s2) = (got.clone(), snd.clone());
         let sinks = Arc::new(Sinks {
             frame: Box::new(move |e| g.lock().push(e)),
             preview: None,
-            audio: Some(Box::new(move |b| *s2.lock() += b.len() / 2)),
+            audio: Some(Box::new(move |b| {
+                let peak = b.iter().fold(0f32, |a, x| a.max(x.abs()));
+                let mut s = s2.lock();
+                *s = (s.0 + b.len() / 2, s.1.max(peak));
+            })),
             ended: Box::new(|e| println!("bitti: {e}")),
         });
         let mut s = open(&v[0].target, sinks).unwrap();
@@ -256,7 +261,7 @@ mod tests {
         std::thread::sleep(Duration::from_secs(2));
         drop(s);
         let v = std::mem::take(&mut *got.lock());
-        println!("ekran: {} kare, ses {} örnek", v.len(), snd.lock());
+        println!("ekran: {} kare, ses {:?} (örnek, tepe)", v.len(), snd.lock());
         assert!(v.len() > 5 && v[0].key);
         let mut d = decode::VtDecoder::new();
         let mut sizes = vec![];
