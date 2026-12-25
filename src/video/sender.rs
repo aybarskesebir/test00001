@@ -21,14 +21,15 @@ use tokio::sync::mpsc;
 
 use super::{EncCfg, Encoded, Sinks, Source, Target, fit};
 use crate::{
+    cc::Floor,
     proto::{Codec, Kind, PeerId, UNI_VIDEO, VideoHead},
     store::Quality,
 };
 
 /// (en çok piksel, fps, HEVC için gereken en az bit hızı)
-const RUNGS: [(u64, u32, u32); 8] = [
-    (3840 * 2160, 60, 15_000_000),
-    (3840 * 2160, 30, 9_000_000),
+// 4K 30 bilerek yok: aynı hızda 1440p 60 göze daha iyi geliyor.
+const RUNGS: [(u64, u32, u32); 7] = [
+    (3840 * 2160, 60, 14_000_000),
     (2560 * 1440, 60, 7_000_000),
     (1920 * 1080, 60, 4_000_000),
     (1920 * 1080, 30, 2_200_000),
@@ -130,23 +131,30 @@ impl Rate {
             self.calm_since = now;
             let since = now - self.last_cut;
             if since > Duration::from_millis(400) + self.min_delay {
-                let ceil = self.bps;
-                let mut to = self.bps * 0.8;
-                if o.delivered_bps > 0.0 {
-                    to = to.min(o.delivered_bps * 0.95).max(self.bps * 0.4);
-                }
-                self.bps = to;
-                self.ceiling = Some((ceil, now));
+                // Ulaşan miktar hattın gerçek kapasitesi; biraz altına in ki kuyruk boşalsın.
+                let cap = if o.delivered_bps > self.bps * 0.3 { o.delivered_bps } else { self.bps };
+                // Çok birikmişse (hat bir anda daraldı) daha derine in, yoksa kuyruk erimez.
+                let k = if o.delay > self.min_delay + Duration::from_millis(400) { 0.5 } else { 0.85 };
+                self.bps = (cap * k).min(self.bps * 0.85).max(self.bps * 0.2);
+                self.ceiling = Some((cap, now));
                 self.last_cut = now;
             }
         } else if now - self.calm_since > Duration::from_millis(1200) && now - self.last_up > Duration::from_millis(400) {
             self.last_up = now;
             // Hat boşken (duran ekran) hızı artırmak bir şey kanıtlamaz.
             let busy = o.delivered_bps > self.bps * 0.45;
-            let near = self
-                .ceiling
-                .is_some_and(|(c, t)| self.bps > c * 0.75 && now - t < Duration::from_secs(25));
-            let k = if near { 1.015 } else { 1.10 };
+            // Tavana yaklaşınca yavaşla, bir süre sonra yeniden yokla.
+            let k = match self.ceiling {
+                Some((c, t)) if self.bps > c * 0.82 => {
+                    // Son %8'i boş bırak: o pay sesin gecikmesiz geçmesi için.
+                    match now - t < Duration::from_secs(25) {
+                        true if self.bps > c * 0.92 => 1.0,
+                        true => 1.01,
+                        false => 1.04,
+                    }
+                }
+                _ => 1.10,
+            };
             if busy {
                 self.bps *= k;
             }
@@ -173,11 +181,14 @@ struct Watcher {
     lost: u64,
     sent: u64,
     loss: f64,
+    floor: Arc<Floor>,
+    slot: usize,
     task: tokio::task::JoinHandle<()>,
 }
 
 impl Drop for Watcher {
     fn drop(&mut self) {
+        self.floor.set(self.slot, 0);
         self.task.abort();
     }
 }
@@ -195,7 +206,7 @@ fn path_stats(c: &Connection) -> (Duration, u64, u64, bool) {
 }
 
 impl Watcher {
-    fn new(conn: Connection, hevc: bool, kind: Kind) -> Self {
+    fn new(conn: Connection, hevc: bool, kind: Kind, floor: Arc<Floor>) -> Self {
         let (tx, mut rx) = mpsc::unbounded_channel::<(u32, Bytes, Bytes)>();
         let flight = Arc::new(Mutex::new(Flight::default()));
         let (c, fl) = (conn.clone(), flight.clone());
@@ -235,6 +246,8 @@ impl Watcher {
             lost,
             sent,
             loss: 0.0,
+            floor,
+            slot: kind.idx(),
             task,
         }
     }
@@ -254,9 +267,12 @@ impl Watcher {
         while f.delays.front().is_some_and(|x| now - x.0 > Duration::from_millis(300)) {
             f.delays.pop_front();
         }
-        let waiting = f.out.front().map(|x| now - x.1).unwrap_or_default();
+        // Hız kısıldıktan sonra kuyruktaki eski kareler hâlâ geç gelir; onlara
+        // bakıp bir daha kısmak hızı gereksiz yere dibe indirir.
+        let cut = self.rate.last_cut;
+        let waiting = f.out.iter().find(|x| x.1 > cut || now - cut > Duration::from_secs(1)).map(|x| now - x.1).unwrap_or_default();
         // Tek bir büyük anahtar kare yüzünden panik olmasın diye en kötüyü değil ortancayı al.
-        let mut d: Vec<_> = f.delays.iter().map(|x| x.1).collect();
+        let mut d: Vec<_> = f.delays.iter().filter(|x| x.0 - x.1 > cut).map(|x| x.1).collect();
         let mid = if d.is_empty() {
             Duration::ZERO
         } else {
@@ -275,7 +291,7 @@ impl Watcher {
 
 enum Msg {
     Frame(Encoded),
-    Add(PeerId, Connection, bool),
+    Add(PeerId, Connection, bool, Arc<Floor>),
     Remove(PeerId),
     NeedKey(PeerId),
     Quality(Quality),
@@ -326,8 +342,8 @@ impl Share {
         rt.spawn(run(rx, src, kind, epoch, quality, live.clone()));
         Ok(Share { tx, live, has_audio })
     }
-    pub fn add(&self, p: PeerId, c: Connection, hevc: bool) {
-        let _ = self.tx.send(Msg::Add(p, c, hevc));
+    pub fn add(&self, p: PeerId, c: Connection, hevc: bool, floor: Arc<Floor>) {
+        let _ = self.tx.send(Msg::Add(p, c, hevc, floor));
     }
     pub fn remove(&self, p: PeerId) {
         let _ = self.tx.send(Msg::Remove(p));
@@ -394,8 +410,8 @@ async fn run(
                     kbits.push_back((now, e.data.len()));
                     seq = seq.wrapping_add(1);
                 }
-                Some(Msg::Add(p, c, hevc)) => {
-                    ws.insert(p, Watcher::new(c, hevc, kind));
+                Some(Msg::Add(p, c, hevc, floor)) => {
+                    ws.insert(p, Watcher::new(c, hevc, kind, floor));
                     key_wanted = true;
                     retune = true;
                 }
@@ -424,7 +440,17 @@ async fn run(
                 let max = cur.map_or(60e6, |c| max_bps(c.w, c.h, c.fps, c.codec) as f64 * 1.6);
                 for w in ws.values_mut() {
                     let o = w.observe(now);
-                    w.rate.update(now, &o, max.min(60e6));
+                    if log::log_enabled!(target: "abr", log::Level::Debug) {
+                        let p = w.conn.paths();
+                        if let Some(p) = p.iter().find(|p| p.is_selected()) {
+                            let s = p.stats();
+                            log::debug!(target: "abr", "hedef {:.1} ulaşan {:.1} gecikme {} rtt {} min {} kayıp {:.3} cwnd {}K tahmin {:.1} uçan {}",
+                                w.rate.bps / 1e6, o.delivered_bps / 1e6, o.delay.as_millis(), o.rtt.as_millis(), w.rate.min_delay.as_millis(), o.loss,
+                                s.cwnd / 1024, s.bandwidth_estimate.unwrap_or(0) as f64 / 1e6, w.flight.lock().out.len());
+                        }
+                    }
+                    let bps = w.rate.update(now, &o, max.min(60e6));
+                    w.floor.set(w.slot, bps as u64);
                 }
                 retune = !ws.is_empty();
             }

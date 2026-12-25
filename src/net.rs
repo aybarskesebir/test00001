@@ -18,7 +18,7 @@ use anyhow::{Context, Result, bail};
 use bytes::Bytes;
 use iroh::{
     Endpoint, EndpointAddr, RelayMode, RelayUrl, SecretKey, TransportAddr,
-    endpoint::{Connection, QuicTransportConfig, RecvStream, SendStream, VarInt, presets},
+    endpoint::{ConnectOptions, Connection, QuicTransportConfig, RecvStream, SendStream, VarInt, presets},
 };
 use parking_lot::Mutex;
 use tokio::{
@@ -29,6 +29,7 @@ use tokio::{
 
 use crate::{
     audio::Audio,
+    cc::{Factory, Floor},
     proto::{ALPN, Ctrl, Kind, MAX_CTRL, PeerId, RoomId, RoomProof, UNI_FILE, UNI_VIDEO, VERSION, VideoHead, frame, make_proof},
     video::receiver::Receiver,
 };
@@ -61,6 +62,7 @@ pub struct Link {
     pub name: String,
     pub hue: u8,
     pub hevc: bool,
+    pub floor: Arc<Floor>,
     channel: [u8; 32],
     proofs: Vec<RoomProof>,
 }
@@ -111,11 +113,9 @@ pub struct Net {
 
 static NEXT: AtomicU64 = AtomicU64::new(1);
 
-fn transport() -> QuicTransportConfig {
-    // Cubic her kayıp paketi tıkanıklık sayıp hızı yarıya indirir; Wi-Fi ve
-    // uzak hatlarda %1 kayıpla 20 Mbps'lik hattı 0,5 Mbps'e düşürüyor
-    // (ölçtük). BBR gerçek kapasiteye bakar.
-    let cc = Arc::new(noq_proto::congestion::Bbr3Config::default());
+// Cubic her kayıp paketi tıkanıklık sayıp hızı yarıya indirir; Wi-Fi ve uzak
+// hatlarda %1 kayıpla 20 Mbps'lik hattı 0,5 Mbps'e düşürüyor (ölçtük).
+fn transport(floor: Arc<Floor>) -> QuicTransportConfig {
     let mb = |n: u32| VarInt::from_u32(n * 1024 * 1024);
     QuicTransportConfig::builder()
         .max_idle_timeout(Some(VarInt::from_u32(12_000).into()))
@@ -125,7 +125,7 @@ fn transport() -> QuicTransportConfig {
         .stream_receive_window(mb(12))
         .receive_window(mb(24))
         .send_window(24 * 1024 * 1024)
-        .congestion_controller_factory(cc)
+        .congestion_controller_factory(Arc::new(Factory(floor)))
         .datagram_receive_buffer_size(Some(512 * 1024))
         // Hat dolduysa bayat ses paketini bekletmek yerine at.
         .datagram_send_buffer_size(24 * 1024)
@@ -146,7 +146,7 @@ pub async fn endpoint(key: SecretKey, relay: Option<&str>, local_only: bool) -> 
     let ep = b
         .secret_key(key)
         .alpns(vec![ALPN.to_vec()])
-        .transport_config(transport())
+        .transport_config(transport(Arc::default()))
         .bind()
         .await
         .context("ağ açılamadı")?;
@@ -203,8 +203,10 @@ impl Net {
         tokio::spawn(async move {
             let peer = addr.id;
             let r = timeout(Duration::from_secs(20), async {
-                let conn = net.ep.connect(addr, ALPN).await?;
-                net.handshake(conn, true).await
+                let floor = Arc::<Floor>::default();
+                let o = ConnectOptions::new().with_transport_config(transport(floor.clone()));
+                let conn = net.ep.connect_with_opts(addr, ALPN, o).await?.await?;
+                net.handshake(conn, true, floor).await
             })
             .await;
             match r {
@@ -224,8 +226,14 @@ impl Net {
             let net = self.clone();
             tokio::spawn(async move {
                 let r = timeout(Duration::from_secs(15), async {
-                    let conn = inc.accept()?.await?;
-                    net.handshake(conn, false).await
+                    let floor = Arc::<Floor>::default();
+                    let cfg = net
+                        .ep
+                        .create_server_config_builder(vec![ALPN.to_vec()])
+                        .set_transport_config(transport(floor.clone()))
+                        .build();
+                    let conn = inc.accept_with(Arc::new(cfg))?.await?;
+                    net.handshake(conn, false, floor).await
                 })
                 .await;
                 if let Ok(Err(e)) = r {
@@ -235,7 +243,7 @@ impl Net {
         }
     }
 
-    async fn handshake(&self, conn: Connection, dialed: bool) -> Result<()> {
+    async fn handshake(&self, conn: Connection, dialed: bool, floor: Arc<Floor>) -> Result<()> {
         let peer = conn.remote_id();
         let mut channel = [0u8; 32];
         conn.export_keying_material(&mut channel, b"telsiz oda kaniti", b"")
@@ -280,6 +288,7 @@ impl Net {
             name,
             hue,
             hevc,
+            floor,
             channel,
             proofs: rooms,
         };

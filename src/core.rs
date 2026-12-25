@@ -1339,7 +1339,7 @@ impl Core {
                 if let Some((_, s)) = self.shares.get(&kind) {
                     if on && near {
                         self.watchers.insert((p, kind));
-                        s.add(p, l.conn.clone(), l.hevc);
+                        s.add(p, l.conn.clone(), l.hevc, l.floor.clone());
                     } else {
                         self.watchers.remove(&(p, kind));
                         s.remove(p);
