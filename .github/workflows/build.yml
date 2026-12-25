@@ -39,6 +39,17 @@ jobs:
           V=$(sed -n 's/^version = "\(.*\)"/\1/p' Cargo.toml | head -1)
           packaging/mac/bundle.sh "$V" target/aarch64-apple-darwin/release/telsiz target/x86_64-apple-darwin/release/telsiz
           lipo -info dist/Telsiz.app/Contents/MacOS/telsiz
+      - name: Aç ve ayakta kalıyor mu bak
+        run: |
+          export TELSIZ_DIR=$RUNNER_TEMP/t TELSIZ_KONSOL=1; mkdir -p $TELSIZ_DIR
+          echo '{"name":"Deneme","hue":3}' > $TELSIZ_DIR/ayarlar.json
+          dist/Telsiz.app/Contents/MacOS/telsiz > $RUNNER_TEMP/app.log 2>&1 & P=$!
+          sleep 12; kill -0 $P || { cat $RUNNER_TEMP/app.log; exit 1; }
+          ps -o rss=,pcpu= -p $P | awk '{printf "RSS %.0f MB, işlemci %%%s\n", $1/1024, $2}'
+          footprint $P 2>/dev/null | grep -i "footprint" | head -2 || true
+          kill $P; cat $RUNNER_TEMP/app.log
+      - name: Davet koduyla bağlanma (gerçek internet)
+        run: cargo test --release --test internet -- --ignored --nocapture
       - uses: actions/upload-artifact@v4
         with:
           name: Telsiz-mac
@@ -66,6 +77,17 @@ jobs:
       - name: Paket
         shell: bash
         run: mkdir -p dist && cp target/release/telsiz.exe dist/Telsiz.exe && ls -lh dist
+      - name: Aç ve ayakta kalıyor mu bak
+        shell: powershell
+        run: |
+          $env:TELSIZ_DIR="$env:RUNNER_TEMP\t"; New-Item -ItemType Directory -Force $env:TELSIZ_DIR | Out-Null
+          Set-Content -Encoding ascii "$env:TELSIZ_DIR\ayarlar.json" '{"name":"Deneme","hue":3}'
+          $p = Start-Process dist\Telsiz.exe -PassThru; Start-Sleep 12
+          Get-Content "$env:TELSIZ_DIR\telsiz.log" -ErrorAction SilentlyContinue
+          if ($p.HasExited) { throw "uygulama kapandi" }
+          $p.Refresh(); "Bellek {0:N0} MB" -f ($p.PrivateMemorySize64/1MB); Stop-Process $p
+      - name: Davet koduyla bağlanma (gerçek internet)
+        run: cargo test --release --test internet -- --ignored --nocapture
       - uses: actions/upload-artifact@v4
         with:
           name: Telsiz-win
