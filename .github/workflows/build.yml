@@ -59,6 +59,8 @@ jobs:
             RUST_LOG=warn,telsiz=info target/aarch64-apple-darwin/release/examples/demo $s > goruntu/$s.log 2>&1 & P=$!
             sleep 14; screencapture -x goruntu/$s.png || true
             ps -o rss=,pcpu= -p $P; kill $P || true; tail -25 goruntu/$s.log
+            sips -Z 1100 -s format jpeg -s formatOptions 60 goruntu/$s.png --out goruntu/$s.jpg >/dev/null
+            echo "RESIM:mac-$s:$(base64 -i goruntu/$s.jpg | tr -d '\n')"
           done
       - uses: actions/upload-artifact@v4
         if: always()
@@ -117,7 +119,8 @@ jobs:
           $b = [System.Windows.Forms.Screen]::PrimaryScreen.Bounds
           $i = New-Object System.Drawing.Bitmap $b.Width, $b.Height
           [System.Drawing.Graphics]::FromImage($i).CopyFromScreen(0,0,0,0,$i.Size)
-          $i.Save("$pwd\goruntu\ekran.png")
+          $i.Save("$pwd\goruntu\ekran.jpg", [System.Drawing.Imaging.ImageFormat]::Jpeg)
+          "RESIM:win-ekran:" + [Convert]::ToBase64String([IO.File]::ReadAllBytes("$pwd\goruntu\ekran.jpg"))
           Stop-Process $p -ErrorAction SilentlyContinue
           Get-Content goruntu\ekran.log,goruntu\ekran.err -Tail 25
       - uses: actions/upload-artifact@v4
