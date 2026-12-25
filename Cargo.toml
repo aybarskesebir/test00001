@@ -1,0 +1,132 @@
+[package]
+name = "telsiz"
+version = "0.1.0"
+edition = "2024"
+rust-version = "1.95"
+description = "Küçük arkadaş grupları için sesli, görüntülü, yazılı görüşme"
+license = "MIT"
+publish = false
+
+[lib]
+name = "telsiz"
+path = "src/lib.rs"
+
+[[bin]]
+name = "telsiz"
+path = "src/main.rs"
+
+[dependencies]
+anyhow = "1"
+arboard = { version = "3", default-features = false, features = ["image-data"] }
+arc-swap = "1"
+blake3 = "1"
+bytes = "1"
+cpal = "0.18"
+crossbeam-channel = "0.5"
+data-encoding = "2"
+dirs = "6"
+eframe = { version = "0.38", default-features = false, features = ["wgpu", "default_fonts", "system_fonts", "clipboard", "links", "x11"] }
+egui-phosphor = "0.15"
+image = { version = "0.25", default-features = false, features = ["png", "jpeg", "webp", "gif"] }
+iroh = "1.7"
+log = "0.4"
+nnnoiseless = { version = "0.5", default-features = false }
+opus = "0.4"
+parking_lot = "0.12"
+postcard = { version = "1", features = ["use-std"] }
+rand = "0.9"
+rfd = "0.18"
+rtrb = "0.3"
+serde = { version = "1", features = ["derive"] }
+serde_json = "1"
+sonora = "0.3"
+tokio = { version = "1", features = ["rt-multi-thread", "macros", "sync", "time", "fs", "io-util"] }
+tracing-subscriber = { version = "0.3", default-features = false, features = ["env-filter", "fmt"] }
+wgpu = { version = "30", default-features = false }
+
+[target.'cfg(target_os = "linux")'.dependencies]
+openh264 = "0.9"
+
+[target.'cfg(target_os = "macos")'.dependencies]
+block2 = "0.6"
+dispatch2 = "0.3"
+objc2 = "0.6"
+objc2-app-kit = "0.3"
+objc2-av-foundation = "0.3"
+objc2-core-audio = "0.3"
+objc2-core-audio-types = "0.3"
+objc2-core-foundation = "0.3"
+objc2-core-graphics = "0.3"
+objc2-core-media = "0.3"
+objc2-core-video = "0.3"
+objc2-foundation = "0.3"
+objc2-metal = "0.3"
+objc2-screen-capture-kit = "0.3"
+objc2-video-toolbox = "0.3"
+
+[target.'cfg(windows)'.dependencies]
+wasapi = "0.28"
+windows-capture = "2"
+
+[target.'cfg(windows)'.dependencies.windows]
+version = "0.62"
+features = [
+  "Win32_Foundation",
+  "Win32_Graphics_Direct3D",
+  "Win32_Graphics_Direct3D11",
+  "Win32_Graphics_Dxgi",
+  "Win32_Graphics_Dxgi_Common",
+  "Win32_Media_MediaFoundation",
+  "Win32_System_Com",
+  "Win32_System_Com_StructuredStorage",
+  "Win32_System_Threading",
+  "Win32_System_Variant",
+]
+
+[profile.release]
+opt-level = 3
+lto = "thin"
+codegen-units = 4
+strip = true
+panic = "abort"
+
+[profile.dev]
+opt-level = 1
+
+# Ses ve kodek matematiği geliştirirken de gerçek zamanlı kalsın.
+[profile.dev.package."*"]
+opt-level = 1
+debug = false
+
+[profile.dev.package.sonora]
+opt-level = 3
+
+[profile.dev.package.sonora-aec3]
+opt-level = 3
+
+[profile.dev.package.sonora-ns]
+opt-level = 3
+
+[profile.dev.package.sonora-fft]
+opt-level = 3
+
+[profile.dev.package.sonora-agc2]
+opt-level = 3
+
+[profile.dev.package.sonora-common-audio]
+opt-level = 3
+
+[profile.dev.package.sonora-simd]
+opt-level = 3
+
+[profile.dev.package.nnnoiseless]
+opt-level = 3
+
+[profile.dev.package.opusic-sys]
+opt-level = 3
+
+[profile.dev.package.openh264-sys2]
+opt-level = 3
+
+[profile.dev.package.blake3]
+opt-level = 3

@@ -1,0 +1,1 @@
+// yakında: sıfır kopya çizim
