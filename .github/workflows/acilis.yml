@@ -1,0 +1,41 @@
+name: acilis-denemesi
+on:
+  push:
+    branches: [deneme-acilis]
+permissions:
+  contents: read
+jobs:
+  ac:
+    strategy:
+      fail-fast: false
+      matrix:
+        os: [macos-14, macos-15, macos-26, macos-15-intel]
+    runs-on: ${{ matrix.os }}
+    timeout-minutes: 12
+    steps:
+      - name: Yayındaki dosyayı kullanıcı gibi aç
+        run: |
+          sw_vers; uname -m; spctl --status || true
+          curl -sSL -o Telsiz.dmg https://github.com/${{ github.repository }}/releases/latest/download/Telsiz.dmg
+          shasum -a 256 Telsiz.dmg
+          xattr -w com.apple.quarantine "0083;$(printf %x $(date +%s));Safari;$(uuidgen)" Telsiz.dmg
+          hdiutil attach Telsiz.dmg -nobrowse | tail -1
+          ls -la /Volumes/Telsiz /Volumes/Telsiz/Telsiz.app/Contents/MacOS
+          cp -R /Volumes/Telsiz/Telsiz.app /Applications/
+          xattr -r /Applications/Telsiz.app | head
+          codesign --verify --strict --all-architectures -vvv /Applications/Telsiz.app 2>&1 || true
+          spctl -a -vvv /Applications/Telsiz.app 2>&1 || true
+          echo "=== 1. karantinalıyken open"
+          (open /Applications/Telsiz.app 2>&1; echo "open çıkış $?") & sleep 12
+          pgrep -lf Telsiz.app || echo "ÇALIŞMIYOR"
+          screencapture -x 1.png || true
+          pkill -f Telsiz.app || true; sleep 1
+          echo "=== 2. karantina silinince open"
+          xattr -dr com.apple.quarantine /Applications/Telsiz.app; xattr -r /Applications/Telsiz.app | head
+          (open /Applications/Telsiz.app 2>&1; echo "open çıkış $?") & sleep 12
+          pgrep -lf Telsiz.app || echo "ÇALIŞMIYOR"
+          screencapture -x 2.png || true
+          cat "$HOME/Library/Application Support/Telsiz/telsiz.log" || true
+          ls ~/Library/Logs/DiagnosticReports 2>/dev/null | head
+          log show --last 2m --style compact --predicate '(process == "syspolicyd" OR process == "amfid" OR process == "kernel" OR process == "launchd" OR process == "CoreServicesUIAgent") AND (eventMessage CONTAINS[c] "telsiz")' 2>/dev/null | tail -30 | cut -c1-260
+          for i in 1 2; do [ -f $i.png ] && sips -Z 900 -s format jpeg -s formatOptions 50 $i.png --out $i.jpg >/dev/null && echo "RESIM:acilis-$i:$(base64 -i $i.jpg | tr -d '\n')"; done; true
