@@ -263,6 +263,7 @@ mod tests {
         let v = std::mem::take(&mut *got.lock());
         println!("ekran: {} kare, ses {:?} (örnek, tepe)", v.len(), snd.lock());
         assert!(v.len() > 5 && v[0].key);
+        assert!(snd.lock().0 > 48_000, "bilgisayar sesi gelmedi");
         let mut d = decode::VtDecoder::new();
         let mut sizes = vec![];
         for x in &v {

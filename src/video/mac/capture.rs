@@ -166,10 +166,24 @@ unsafe fn pcm(sb: &CMSampleBuffer) -> Result<Vec<f32>> {
     unsafe {
         let mut l: List = std::mem::zeroed();
         let mut bb: *mut CMBlockBuffer = std::ptr::null_mut();
+        // Liste boyunu tam vermezsek (fazlası bile) -12737 dönüyor; önce sor.
+        let mut need = 0usize;
+        sb.audio_buffer_list_with_retained_block_buffer(
+            &mut need,
+            std::ptr::null_mut(),
+            0,
+            None,
+            None,
+            0,
+            std::ptr::null_mut(),
+        );
+        if need == 0 || need > size_of::<List>() {
+            bail!("liste boyu {need}");
+        }
         let r = sb.audio_buffer_list_with_retained_block_buffer(
             std::ptr::null_mut(),
             (&mut l as *mut List).cast::<AudioBufferList>(),
-            size_of::<List>(),
+            need,
             None,
             None,
             0,

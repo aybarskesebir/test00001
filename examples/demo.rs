@@ -122,7 +122,12 @@ fn main() -> eframe::Result {
         if scene == "ekran" {
             pals[1].send(Cmd::JoinVoice(r));
             pals[1].send(Cmd::SetMuted(true));
-            pals[0].send(Cmd::Share(Kind::Screen, screen()));
+            // Gerçekteki gibi pencere açıkken başlasın.
+            let d = pals[0].clone();
+            std::thread::spawn(move || {
+                std::thread::sleep(Duration::from_secs(3));
+                d.send(Cmd::Share(Kind::Screen, screen()));
+            });
         }
         if scene == "yayinim" {
             me.send(Cmd::Share(Kind::Screen, Target::Test { w: 1280, h: 720, fps: 30 }));
@@ -138,7 +143,7 @@ fn main() -> eframe::Result {
             println!("gönderen {k:?}: {}x{}@{} {} kbps hevc={} izleyen={}", l.w.load(Relaxed), l.h.load(Relaxed), l.fps.load(Relaxed), l.kbps.load(Relaxed), l.hevc.load(Relaxed), l.watchers.load(Relaxed));
         }
         if let Some(r) = rx.lock().get(&(id, Kind::Screen)) {
-            println!("izleyen: {:?} {} fps", r.slot.size(), r.slot.fps());
+            println!("izleyen: {:?} {} fps {} kbps", r.slot.size(), r.slot.fps(), r.kbps.load(std::sync::atomic::Ordering::Relaxed));
         }
     });
     eframe::run_native(
