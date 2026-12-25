@@ -33,7 +33,7 @@ jobs:
       - name: Build
         run: cargo build --release --target aarch64-apple-darwin --target x86_64-apple-darwin
       - name: Test
-        run: cargo test --lib --release -- --test-threads=1 --nocapture
+        run: cargo test --lib --release --target aarch64-apple-darwin -- --test-threads=1 --nocapture
       - name: Paket
         run: |
           V=$(sed -n 's/^version = "\(.*\)"/\1/p' Cargo.toml | head -1)
@@ -49,7 +49,23 @@ jobs:
           footprint $P 2>/dev/null | grep -i "footprint" | head -2 || true
           kill $P; cat $RUNNER_TEMP/app.log
       - name: Davet koduyla bağlanma (gerçek internet)
-        run: cargo test --release --test internet -- --ignored --nocapture
+        run: cargo test --release --target aarch64-apple-darwin --test internet -- --ignored --nocapture
+      - name: Gerçek ekranı uçtan uca yayınla
+        continue-on-error: true
+        run: |
+          cargo build --release --target aarch64-apple-darwin --example demo
+          mkdir -p goruntu
+          for s in ekran ses; do
+            RUST_LOG=warn,telsiz=info target/aarch64-apple-darwin/release/examples/demo $s > goruntu/$s.log 2>&1 & P=$!
+            sleep 14; screencapture -x goruntu/$s.png || true
+            ps -o rss=,pcpu= -p $P; kill $P || true; tail -25 goruntu/$s.log
+          done
+      - uses: actions/upload-artifact@v4
+        if: always()
+        with:
+          name: goruntu-mac
+          path: goruntu
+          if-no-files-found: ignore
       - uses: actions/upload-artifact@v4
         with:
           name: Telsiz-mac
@@ -88,6 +104,28 @@ jobs:
           $p.Refresh(); "Bellek {0:N0} MB" -f ($p.PrivateMemorySize64/1MB); Stop-Process $p
       - name: Davet koduyla bağlanma (gerçek internet)
         run: cargo test --release --test internet -- --ignored --nocapture
+      - name: Gerçek ekranı uçtan uca yayınla
+        continue-on-error: true
+        shell: powershell
+        run: |
+          cargo build --release --example demo
+          New-Item -ItemType Directory -Force goruntu | Out-Null
+          Add-Type -AssemblyName System.Windows.Forms,System.Drawing
+          $env:RUST_LOG="warn,telsiz=info"
+          $p = Start-Process target\release\examples\demo.exe -ArgumentList ekran -PassThru -RedirectStandardOutput goruntu\ekran.log -RedirectStandardError goruntu\ekran.err
+          Start-Sleep 16
+          $b = [System.Windows.Forms.Screen]::PrimaryScreen.Bounds
+          $i = New-Object System.Drawing.Bitmap $b.Width, $b.Height
+          [System.Drawing.Graphics]::FromImage($i).CopyFromScreen(0,0,0,0,$i.Size)
+          $i.Save("$pwd\goruntu\ekran.png")
+          Stop-Process $p -ErrorAction SilentlyContinue
+          Get-Content goruntu\ekran.log,goruntu\ekran.err -Tail 25
+      - uses: actions/upload-artifact@v4
+        if: always()
+        with:
+          name: goruntu-win
+          path: goruntu
+          if-no-files-found: ignore
       - uses: actions/upload-artifact@v4
         with:
           name: Telsiz-win

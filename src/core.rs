@@ -4,6 +4,7 @@
 
 use std::{
     collections::{BTreeMap, HashMap, HashSet},
+    hash::{Hash, Hasher},
     path::{Path, PathBuf},
     sync::{
         Arc,
@@ -228,6 +229,8 @@ struct Core {
     /// Bir dosyayı kimlerden istedik
     asked: HashMap<[u8; 32], (Instant, HashSet<PeerId>)>,
     online_since: Option<Instant>,
+    /// Son çizdirilen durumun özeti
+    seen: u64,
     bg: UnboundedSender<Bg>,
 }
 
@@ -314,6 +317,7 @@ pub fn start(opts: Opts, repaint: Repaint) -> Result<Handle> {
         files,
         asked: HashMap::new(),
         online_since: None,
+        seen: 0,
         bg: bg_tx,
     };
     core.sync_me();
@@ -1507,6 +1511,21 @@ impl Core {
                 }
                 r.typing.retain(|_, t| t.elapsed() < Duration::from_secs(4));
             }
+            // Boşta pencereyi boşuna çizdirme: pil ve işlemci.
+            let mut h = std::hash::DefaultHasher::new();
+            (s.net as u8, s.toasts.len()).hash(&mut h);
+            for r in &s.rooms {
+                r.typing.len().hash(&mut h);
+                for m in &r.members {
+                    let l = m.link.map(|l| (l.direct, l.rtt_ms / 5, l.loss_permille / 10));
+                    (l, m.flaky, m.voice.room.is_some()).hash(&mut h);
+                }
+            }
+            let h = h.finish();
+            if h == self.seen && self.my.room.is_none() {
+                return;
+            }
+            self.seen = h;
         }
         (self.repaint)();
     }

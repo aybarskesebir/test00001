@@ -39,6 +39,16 @@ fn boot(name: &str, hue: u8, talk: f32, repaint: core::Repaint) -> Handle {
     .expect("çekirdek")
 }
 
+/// Mac ve Windows'ta gerçek ekran, Linux'ta sentetik görüntü
+fn screen() -> Target {
+    if cfg!(target_os = "linux") {
+        return Target::Test { w: 1920, h: 1080, fps: 30 };
+    }
+    let v = telsiz::video::list_screens().expect("ekran listesi");
+    println!("ekranlar: {v:?}");
+    v[0].target.clone()
+}
+
 fn main() -> eframe::Result {
     let _ = tracing_subscriber::fmt().with_env_filter(tracing_subscriber::EnvFilter::from_default_env()).try_init();
     let scene = std::env::args().nth(1).unwrap_or("ses".into());
@@ -112,12 +122,25 @@ fn main() -> eframe::Result {
         if scene == "ekran" {
             pals[1].send(Cmd::JoinVoice(r));
             pals[1].send(Cmd::SetMuted(true));
-            pals[0].send(Cmd::Share(Kind::Screen, Target::Test { w: 1920, h: 1080, fps: 30 }));
+            pals[0].send(Cmd::Share(Kind::Screen, screen()));
         }
         if scene == "yayinim" {
             me.send(Cmd::Share(Kind::Screen, Target::Test { w: 1280, h: 720, fps: 30 }));
         }
     }
+    let (st, rx, id) = (pals.first().map(|p| p.state.clone()), me.receivers.clone(), pals.first().map(|p| p.net.ep.id()));
+    std::thread::spawn(move || loop {
+        std::thread::sleep(Duration::from_secs(2));
+        let (Some(st), Some(id)) = (&st, id) else { return };
+        for (k, v) in &st.lock().shares {
+            use std::sync::atomic::Ordering::Relaxed;
+            let l = &v.live;
+            println!("gönderen {k:?}: {}x{}@{} {} kbps hevc={} izleyen={}", l.w.load(Relaxed), l.h.load(Relaxed), l.fps.load(Relaxed), l.kbps.load(Relaxed), l.hevc.load(Relaxed), l.watchers.load(Relaxed));
+        }
+        if let Some(r) = rx.lock().get(&(id, Kind::Screen)) {
+            println!("izleyen: {:?} {} fps", r.slot.size(), r.slot.fps());
+        }
+    });
     eframe::run_native(
         "Telsiz",
         ui::options(),

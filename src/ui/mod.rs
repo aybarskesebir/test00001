@@ -47,8 +47,22 @@ pub struct App {
     new_room: String,
 }
 
+/// İki ekran kartlı Mac'lerde pil yiyen kartı uyandırma, belleği de cimri kullan.
+fn gpu() -> eframe::egui_wgpu::WgpuConfiguration {
+    use eframe::egui_wgpu::{WgpuConfiguration, WgpuSetup};
+    let mut c = WgpuConfiguration::default();
+    if let WgpuSetup::CreateNew(n) = &mut c.wgpu_setup {
+        n.power_preference = wgpu::PowerPreference::LowPower;
+        let base = n.device_descriptor.clone();
+        n.device_descriptor =
+            Arc::new(move |a| wgpu::DeviceDescriptor { memory_hints: wgpu::MemoryHints::MemoryUsage, ..base(a) });
+    }
+    c
+}
+
 pub fn options() -> eframe::NativeOptions {
     eframe::NativeOptions {
+        wgpu_options: gpu(),
         viewport: egui::ViewportBuilder::default()
             .with_title("Telsiz")
             .with_app_id("app.telsiz.desktop")

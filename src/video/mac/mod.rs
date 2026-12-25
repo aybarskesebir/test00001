@@ -228,4 +228,47 @@ mod tests {
             Err(e) => println!("ekran izni yok (CI'da normal): {e}"),
         }
     }
+
+    /// Gerçek ekranı yakalayıp kodlar, çözer. Ekran izni yoksa atlar.
+    #[test]
+    fn real_screen_roundtrip() {
+        let Ok(v) = list_screens() else {
+            println!("ekran izni yok, atlandı");
+            return;
+        };
+        let got = Arc::new(Mutex::new(Vec::<Encoded>::new()));
+        let snd = Arc::new(Mutex::new(0usize));
+        let (g, s2) = (got.clone(), snd.clone());
+        let sinks = Arc::new(Sinks {
+            frame: Box::new(move |e| g.lock().push(e)),
+            preview: None,
+            audio: Some(Box::new(move |b| *s2.lock() += b.len() / 2)),
+            ended: Box::new(|e| println!("bitti: {e}")),
+        });
+        let mut s = open(&v[0].target, sinks).unwrap();
+        println!("kaynak {:?}", s.native());
+        let (w, h, _) = s.native();
+        s.configure(&EncCfg { codec: Codec::Hevc, w, h, fps: 60, bps: 8_000_000 });
+        s.set_active(true);
+        std::thread::sleep(Duration::from_secs(3));
+        // Yayın sürerken boyut ve kodek değişimi
+        s.configure(&EncCfg { codec: Codec::H264, w: 640, h: 480, fps: 30, bps: 2_000_000 });
+        std::thread::sleep(Duration::from_secs(2));
+        drop(s);
+        let v = std::mem::take(&mut *got.lock());
+        println!("ekran: {} kare, ses {} örnek", v.len(), snd.lock());
+        assert!(v.len() > 5 && v[0].key);
+        let mut d = decode::VtDecoder::new();
+        let mut sizes = vec![];
+        for x in &v {
+            d.decode(x.codec, &x.data, x.key, x.ts_us, &mut |f, _| {
+                if sizes.last() != Some(&(f.w, f.h)) {
+                    sizes.push((f.w, f.h));
+                }
+            })
+            .unwrap();
+        }
+        println!("çözülen boyutlar {sizes:?}");
+        assert_eq!(sizes, vec![(w, h), (640, 480)]);
+    }
 }
