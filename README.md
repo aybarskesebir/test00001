@@ -30,8 +30,9 @@ Rust ile yazıldı, içinde tarayıcı yok. Mac (Intel + Apple Silicon) ve Windo
 cargo run                                  # uygulama
 cargo test -- --test-threads=1             # testler
 cargo run --example demo -- ekran          # sahte arkadaşlarla arayüz (Linux)
-git tag v0.1.1 && git push --tags          # yeni sürüm yayınla
 ```
+
+Yeni sürüm: `Cargo.toml`'daki `version`'ı artır, build bitince Actions > **yayinla** > Run workflow.
 
 Ayarlar ve kayıt dosyası: Mac'te `~/Library/Application Support/Telsiz`, Windows'ta `%APPDATA%\Telsiz`.
 Sorun olursa oradaki `telsiz.log` yeterli.

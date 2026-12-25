@@ -1,0 +1,38 @@
+name: yayinla
+
+# Elle çalıştırılır: son başarılı build'in dosyalarını indirme linkine çevirir.
+on:
+  workflow_dispatch:
+
+permissions:
+  contents: write
+  actions: read
+
+jobs:
+  yayinla:
+    runs-on: ubuntu-latest
+    env:
+      GH_TOKEN: ${{ github.token }}
+      R: ${{ github.repository }}
+    steps:
+      - name: Son başarılı build
+        run: |
+          gh run list -R $R -w build.yml -b main -s success -L 1 --json databaseId,headSha > run.json
+          cat run.json; test "$(jq length run.json)" = 1
+          echo "ID=$(jq -r '.[0].databaseId' run.json)" >> $GITHUB_ENV
+          echo "SHA=$(jq -r '.[0].headSha' run.json)" >> $GITHUB_ENV
+      - uses: actions/checkout@v4
+        with:
+          ref: ${{ env.SHA }}
+      - name: Yayınla
+        run: |
+          gh run download $ID -R $R -n Telsiz-mac -D dist
+          gh run download $ID -R $R -n Telsiz-win -D dist
+          ls -lh dist
+          V=v$(sed -n 's/^version = "\(.*\)"/\1/p' Cargo.toml | head -1)
+          if gh release view $V -R $R >/dev/null 2>&1; then
+            gh release upload $V dist/* -R $R --clobber
+          else
+            gh release create $V dist/* -R $R --target $SHA --title "Telsiz ${V#v}" --notes-file SURUM.md
+          fi
+          gh release view $V -R $R --json url,assets --jq '.url, .assets[].url'

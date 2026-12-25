@@ -3,7 +3,6 @@ name: build
 on:
   push:
     branches: [main]
-    tags: ["v*"]
   workflow_dispatch:
 
 concurrency:
@@ -11,7 +10,7 @@ concurrency:
   cancel-in-progress: true
 
 permissions:
-  contents: write
+  contents: read
 
 env:
   CARGO_TERM_COLOR: never
@@ -133,17 +132,3 @@ jobs:
         with:
           name: Telsiz-win
           path: dist/Telsiz.exe
-
-  yayinla:
-    if: startsWith(github.ref, 'refs/tags/v')
-    needs: [mac, win]
-    runs-on: ubuntu-latest
-    steps:
-      - uses: actions/checkout@v4
-      - uses: actions/download-artifact@v4
-        with:
-          merge-multiple: true
-          path: dist
-      - run: gh release create "$GITHUB_REF_NAME" dist/* --title "Telsiz ${GITHUB_REF_NAME#v}" --notes-file SURUM.md
-        env:
-          GH_TOKEN: ${{ github.token }}
