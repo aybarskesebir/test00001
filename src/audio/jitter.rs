@@ -52,7 +52,10 @@ impl Jitter {
     }
 
     pub fn push(&mut self, seq: u32, data: Bytes, redundant: bool) {
-        let now = Instant::now();
+        self.push_at(Instant::now(), seq, data, redundant);
+    }
+
+    fn push_at(&mut self, now: Instant, seq: u32, data: Bytes, redundant: bool) {
         if let Some(n) = self.next {
             if seq < n {
                 // Karşı taraf uygulamayı yeniden açtıysa sıra başa döner.
@@ -67,13 +70,13 @@ impl Jitter {
         }
         if !redundant {
             // Susturma arasından sonra eski zamanlama işe yaramaz.
-            if self.last_push.elapsed().as_millis() > 500 {
+            if now.saturating_duration_since(self.last_push).as_millis() > 500 {
                 self.transit.clear();
             }
             self.last_push = now;
-            let ms = (now - self.t0).as_secs_f64() * 1000.0 - seq as f64 * 20.0;
+            let ms = now.saturating_duration_since(self.t0).as_secs_f64() * 1000.0 - seq as f64 * 20.0;
             self.transit.push_back((now, ms));
-            while self.transit.front().is_some_and(|x| (now - x.0).as_secs_f32() > 6.0) {
+            while self.transit.front().is_some_and(|x| (now - x.0).as_secs_f32() > 4.0) {
                 self.transit.pop_front();
             }
             if self.transit.len() % 8 == 0 {
@@ -170,7 +173,13 @@ impl Jitter {
             match self.next_frame() {
                 Some(f) => {
                     let min = self.shallow.iter().copied().min().unwrap_or(0);
-                    let deep = self.shallow.len() >= 50 && min > self.target;
+                    // Az fazlaysa emin olana kadar bekle, çok fazlaysa hızlı erit.
+                    let sure = match min.saturating_sub(self.target) {
+                        0..=1 => 50,
+                        2..=3 => 22,
+                        _ => 10,
+                    };
+                    let deep = self.shallow.len() >= sure && min > self.target;
                     if deep || d > self.target + 12 {
                         if let Some(g) = self.next_frame() {
                             self.out.extend(shorten(&f, &g, self.ch));
@@ -306,20 +315,22 @@ mod tests {
 
     #[test]
     fn backlog_drains_and_bad_input_is_harmless() {
-        let fr = tone(300.0, 400);
+        let fr = tone(300.0, 500);
         let mut j = Jitter::new(1).unwrap();
-        // 600 ms'lik yığılma
+        let t0 = Instant::now();
+        let at = |i: u32| t0 + std::time::Duration::from_millis(600 + i as u64 * 20);
+        // Hat 600 ms donmuş, hepsi bir anda geliyor.
         for i in 0..30u32 {
-            j.push(i, fr[i as usize].clone(), false);
+            j.push_at(at(29), i, fr[i as usize].clone(), false);
         }
         let mut b = [0f32; STEP];
-        for i in 30..400u32 {
+        for i in 30..500u32 {
             j.pull(&mut b);
             j.pull(&mut b);
-            j.push(i, fr[i as usize].clone(), false);
+            j.push_at(at(i), i, fr[i as usize].clone(), false);
         }
-        assert!(j.delay_ms() <= 160, "gecikme {} ms'de takılı kaldı", j.delay_ms());
-        j.push(500, Bytes::from_static(&[0xff; 40]), false);
+        assert!(j.delay_ms() <= 100, "gecikme {} ms'de takılı kaldı", j.delay_ms());
+        j.push(600, Bytes::from_static(&[0xff; 40]), false);
         j.push(5_000_000, Bytes::new(), false);
         for _ in 0..200 {
             j.pull(&mut b);

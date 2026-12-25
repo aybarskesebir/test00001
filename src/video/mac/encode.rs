@@ -9,7 +9,7 @@ use objc2_core_media::{
     CMVideoFormatDescriptionGetHEVCParameterSetAtIndex, kCMTimeInvalid, kCMVideoCodecType_H264, kCMVideoCodecType_HEVC,
 };
 use objc2_core_video::{
-    CVPixelBuffer, CVPixelBufferPoolCreatePixelBuffer, kCVImageBufferColorPrimaries_ITU_R_709_2,
+    CVPixelBuffer, CVPixelBufferPool, kCVImageBufferColorPrimaries_ITU_R_709_2,
     kCVImageBufferTransferFunction_ITU_R_709_2, kCVImageBufferYCbCrMatrix_ITU_R_709_2,
     kCVPixelBufferHeightKey, kCVPixelBufferIOSurfacePropertiesKey, kCVPixelBufferPixelFormatTypeKey,
     kCVPixelBufferWidthKey, kCVPixelFormatType_420YpCbCr8BiPlanarVideoRange,
@@ -388,7 +388,7 @@ fn scale(keep: &mut Option<Scaler>, ses: &Session, b: &Buf) -> Option<Buf> {
         }
         let pool = ses.vt.pixel_buffer_pool()?;
         let mut out: *mut CVPixelBuffer = std::ptr::null_mut();
-        if CVPixelBufferPoolCreatePixelBuffer(None, &pool, NonNull::from(&mut out)) != 0 {
+        if CVPixelBufferPool::create_pixel_buffer(None, &pool, NonNull::from(&mut out)) != 0 {
             return None;
         }
         let dst = Buf(CFRetained::from_raw(NonNull::new(out)?));

@@ -20,13 +20,67 @@ env:
 
 jobs:
   mac:
-    runs-on: macos-15
+    runs-on: macos-latest
     steps:
       - uses: actions/checkout@v4
       - name: Rust
-        run: rustup toolchain install stable --profile minimal --target aarch64-apple-darwin,x86_64-apple-darwin && rustup default stable && rustc -V
+        run: |
+          rustup toolchain install stable --profile minimal --target aarch64-apple-darwin,x86_64-apple-darwin
+          rustup default stable && rustc -V && sw_vers && uname -m
       - uses: Swatinem/rust-cache@v2
         with:
           key: mac
+      - name: Build
+        run: cargo build --release --target aarch64-apple-darwin --target x86_64-apple-darwin
       - name: Test
         run: cargo test --lib --release -- --test-threads=1 --nocapture
+      - name: Paket
+        run: |
+          V=$(sed -n 's/^version = "\(.*\)"/\1/p' Cargo.toml | head -1)
+          packaging/mac/bundle.sh "$V" target/aarch64-apple-darwin/release/telsiz target/x86_64-apple-darwin/release/telsiz
+          lipo -info dist/Telsiz.app/Contents/MacOS/telsiz
+      - uses: actions/upload-artifact@v4
+        with:
+          name: Telsiz-mac
+          path: dist/Telsiz.dmg
+
+  win:
+    runs-on: windows-latest
+    env:
+      RUSTFLAGS: -C target-feature=+crt-static
+    steps:
+      - uses: actions/checkout@v4
+      - name: Rust
+        run: rustup toolchain install stable --profile minimal && rustup default stable && rustc -V
+      - uses: Swatinem/rust-cache@v2
+        with:
+          key: win
+      - name: Media Foundation
+        continue-on-error: true
+        shell: powershell
+        run: Install-WindowsFeature Server-Media-Foundation
+      - name: Build
+        run: cargo build --release
+      - name: Test
+        run: cargo test --lib --release -- --test-threads=1 --nocapture
+      - name: Paket
+        shell: bash
+        run: mkdir -p dist && cp target/release/telsiz.exe dist/Telsiz.exe && ls -lh dist
+      - uses: actions/upload-artifact@v4
+        with:
+          name: Telsiz-win
+          path: dist/Telsiz.exe
+
+  yayinla:
+    if: startsWith(github.ref, 'refs/tags/v')
+    needs: [mac, win]
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/download-artifact@v4
+        with:
+          merge-multiple: true
+          path: dist
+      - run: gh release create "$GITHUB_REF_NAME" dist/* --title "Telsiz ${GITHUB_REF_NAME#v}" --notes-file SURUM.md
+        env:
+          GH_TOKEN: ${{ github.token }}

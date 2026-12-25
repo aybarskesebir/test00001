@@ -5,6 +5,7 @@
 //! arkadaşlar → gecikme tamponu → karıştır → hoparlör.
 //! Aygıt geri çağrıları yalnız kilitsiz halkalara yazar/okur, asla beklemez.
 
+mod awake;
 mod device;
 mod jitter;
 mod process;
@@ -271,6 +272,7 @@ struct Engine {
     /// Çalacak kısa ses kalmadıysa aygıtı kapatmak için
     linger: Instant,
     loop_ring: Vec<f32>,
+    awake: Option<awake::Awake>,
 }
 
 impl Engine {
@@ -288,6 +290,7 @@ impl Engine {
             voices: vec![],
             linger: Instant::now(),
             loop_ring: vec![],
+            awake: None,
         }
     }
 
@@ -399,6 +402,7 @@ impl Engine {
             }
             In::Active(on) => {
                 self.active = on;
+                self.awake = on.then(awake::Awake::new);
                 if !on {
                     self.peers.clear();
                     self.mic_tx = None;

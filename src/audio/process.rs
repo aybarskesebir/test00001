@@ -30,8 +30,11 @@ fn config(noise: Noise, echo: bool, agc: bool) -> Config {
         },
         high_pass_filter: Some(HighPassFilter::default()),
         echo_canceller: echo.then(EchoCanceller::default),
-        noise_suppression: (noise == Noise::Normal)
-            .then(|| NoiseSuppression { level: NoiseSuppressionLevel::High, ..Default::default() }),
+        // Güçlü modda sabit uğultuyu bu alır, klavye ve köpek gibi anlık sesleri RNNoise.
+        noise_suppression: (noise != Noise::Off).then(|| NoiseSuppression {
+            level: if noise == Noise::Strong { NoiseSuppressionLevel::Moderate } else { NoiseSuppressionLevel::High },
+            ..Default::default()
+        }),
         gain_controller2: agc.then(|| GainController2 {
             adaptive_digital: Some(AdaptiveDigital {
                 max_gain_db: 30.0,
