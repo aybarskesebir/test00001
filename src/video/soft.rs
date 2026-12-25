@@ -97,7 +97,7 @@ pub fn open(target: &Target, sinks: Arc<Sinks>) -> Result<Box<dyn Source>> {
 /// gerçekten sıralı ve eksiksiz geldiğini doğrular.
 const CODE_BLOCK: usize = 16;
 
-fn draw(y: &mut [u8], u: &mut [u8], v: &mut [u8], w: usize, h: usize, n: u64, cam: bool) {
+fn draw(y: &mut [u8], u: &mut [u8], v: &mut [u8], w: usize, h: usize, n: u64, cam: bool, noisy: bool) {
     let t = n as f32 / 60.0;
     for (j, row) in y.chunks_exact_mut(w).enumerate() {
         let base = 40 + (j * 90 / h) as u8;
@@ -116,6 +116,21 @@ fn draw(y: &mut [u8], u: &mut [u8], v: &mut [u8], w: usize, h: usize, n: u64, ca
     for j in by / 2..by / 2 + cs {
         u[j * cw + bx / 2..j * cw + bx / 2 + cs].fill(70);
         v[j * cw + bx / 2..j * cw + bx / 2 + cs].fill(180);
+    }
+    if noisy {
+        // Oyun görüntüsü gibi zor içerik: her karede kayan, değişen doku.
+        let mut x = n as u32 * 2654435761 | 1;
+        for (j, row) in y.chunks_exact_mut(w).enumerate().skip(h / 6) {
+            let sh = (n as usize * 7 + j / 24 * 31) % 251;
+            for (i, v) in row.iter_mut().enumerate() {
+                if i % 8 == 0 {
+                    x ^= x << 13;
+                    x ^= x >> 17;
+                    x ^= x << 5;
+                }
+                *v = v.wrapping_add((((i + sh) / 6 * 37 ^ j / 6 * 91) % 61) as u8).wrapping_add((x >> (i % 8 * 3) & 15) as u8);
+            }
+        }
     }
     for b in 0..16 {
         let on = (n >> b) & 1 == 1;
@@ -136,6 +151,8 @@ fn synth(ctl: Arc<Ctl>, sinks: Arc<Sinks>, native: (u32, u32, u32), cam: bool) {
     let mut next = Instant::now();
     let (mut y, mut u, mut v) = (vec![], vec![], vec![]);
     let mut phase = 0f32;
+    let raw = std::env::var_os("TELSIZ_HAM").is_some();
+    let noisy = std::env::var_os("TELSIZ_ZOR").is_some();
     while !ctl.stop.load(Ordering::Relaxed) {
         let cfg = *ctl.cfg.lock();
         let (w, h, fps) = cfg.map_or((640, 360, native.2.min(30)), |c| (c.w, c.h, c.fps));
@@ -158,11 +175,22 @@ fn synth(ctl: Arc<Ctl>, sinks: Arc<Sinks>, native: (u32, u32, u32), cam: bool) {
         if !on && sinks.preview.is_none() {
             continue;
         }
+        if raw && let Some(c) = cfg.filter(|_| on) {
+            // Kodlayıcı yerine hedef hızda rastgele bayt: hattı 4K 60 yüküyle sına.
+            let key = ctl.key.swap(false, Ordering::Relaxed);
+            let len = (c.bps / 8 / c.fps) as usize * if key { 6 } else { 1 };
+            let mut d = vec![0xA5u8; len.max(16)];
+            d[..3].copy_from_slice(b"HAM");
+            d[3..11].copy_from_slice(&n.to_le_bytes());
+            n += 1;
+            (sinks.frame)(Encoded { key, data: d.into(), codec: Codec::H264, w, h, ts_us: now_us() });
+            continue;
+        }
         let (wu, hu) = (w as usize, h as usize);
         y.resize(wu * hu, 0);
         u.resize(wu * hu / 4, 0);
         v.resize(wu * hu / 4, 0);
-        draw(&mut y, &mut u, &mut v, wu, hu, n, cam);
+        draw(&mut y, &mut u, &mut v, wu, hu, n, cam, noisy);
         let ts = now_us();
         if let Some(p) = &sinks.preview {
             p.set_now(to_nv12(&y, &u, &v, (wu, wu / 2), wu, hu));
@@ -176,8 +204,8 @@ fn synth(ctl: Arc<Ctl>, sinks: Arc<Sinks>, native: (u32, u32, u32), cam: bool) {
                 .bitrate(BitRate::from_bps(cfg.bps))
                 .max_frame_rate(FrameRate::from_hz(cfg.fps as f32))
                 .rate_control_mode(RateControlMode::Bitrate)
-                .usage_type(UsageType::ScreenContentRealTime)
-                .skip_frames(false)
+                .usage_type(UsageType::CameraVideoRealTime)
+                .skip_frames(true)
                 .intra_frame_period(IntraFramePeriod::from_num_frames(0));
             match Encoder::with_api_config(OpenH264API::from_source(), ec) {
                 Ok(e) => enc = Some((e, cfg)),
@@ -220,19 +248,24 @@ fn to_nv12(y: &[u8], u: &[u8], v: &[u8], st: (usize, usize), w: usize, h: usize)
     VideoFrame { w: w as u32, h: h as u32, planes: Arc::new(OwnedNv12 { y: yo, uv, stride: w }) }
 }
 
-struct Soft(openh264::decoder::Decoder);
+struct Soft(openh264::decoder::Decoder, (u32, u32));
 
 impl Decoder for Soft {
     fn decode(
         &mut self,
         codec: Codec,
         data: &[u8],
-        _key: bool,
+        key: bool,
         ts: u64,
         out: &mut dyn FnMut(VideoFrame, u64),
     ) -> Result<()> {
         if codec != Codec::H264 {
             bail!("HEVC çözülemiyor");
+        }
+        if data.starts_with(b"HAM") {
+            let _ = key;
+            out(VideoFrame { w: self.1.0, h: self.1.1, planes: Arc::new(OwnedNv12 { y: vec![], uv: vec![], stride: 0 }) }, ts);
+            return Ok(());
         }
         if let Some(d) = self.0.decode(data)? {
             let (w, h) = d.dimensions();
@@ -244,5 +277,5 @@ impl Decoder for Soft {
 }
 
 pub fn new_decoder() -> Result<Box<dyn Decoder>> {
-    Ok(Box::new(Soft(openh264::decoder::Decoder::new()?)))
+    Ok(Box::new(Soft(openh264::decoder::Decoder::new()?, (2, 2))))
 }

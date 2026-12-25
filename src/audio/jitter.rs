@@ -29,6 +29,7 @@ pub struct Jitter {
     lost: f32,
     total: f32,
     last_push: Instant,
+    pushes: u32,
 }
 
 impl Jitter {
@@ -48,6 +49,7 @@ impl Jitter {
             lost: 0.0,
             total: 0.0,
             last_push: Instant::now(),
+            pushes: 0,
         })
     }
 
@@ -79,7 +81,9 @@ impl Jitter {
             while self.transit.front().is_some_and(|x| (now - x.0).as_secs_f32() > 4.0) {
                 self.transit.pop_front();
             }
-            if self.transit.len() % 8 == 0 {
+            // Pencere boyu sabitlenince uzunluğa bakmak hiç tetiklemeyebilir; ayrı say.
+            self.pushes = self.pushes.wrapping_add(1);
+            if self.pushes % 8 == 0 {
                 self.retarget();
             }
         }

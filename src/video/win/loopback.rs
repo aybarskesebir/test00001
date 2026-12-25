@@ -44,7 +44,7 @@ fn run(stop: &AtomicBool, sinks: &Sinks, pid: u32, include: bool) -> Result<()> 
     let Some(f) = &sinks.audio else { return Ok(()) };
     let e = |x: wasapi::WasapiError| anyhow!("{x}");
     let _ = wasapi::initialize_mta();
-    let fmt = WaveFormat::new(32, 32, &SampleType::Float, 48_000, 2, None);
+    let fmt = WaveFormat::new(32, 32, SampleType::Float, 48_000, 2, None);
     let mut c = AudioClient::new_application_loopback_client(pid, include).map_err(e)?;
     c.initialize_client(&fmt, Direction::Capture, StreamMode::PollingShared { autoconvert: true, buffer_duration_hns: 200_000 }, None)
         .map_err(e)?;

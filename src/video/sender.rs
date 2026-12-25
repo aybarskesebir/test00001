@@ -122,7 +122,9 @@ impl Rate {
 
     pub fn update(&mut self, now: Instant, o: &Obs, max: f64) -> f64 {
         self.min_delay = self.min_delay.min(o.rtt.max(Duration::from_millis(2)));
-        let slack = Duration::from_millis(90) + self.min_delay / 2;
+        // Bir paket kaybolup yeniden istenince kare ~1 gidiş dönüş gecikir; bu
+        // tıkanıklık değil. Ancak ondan fazlası kuyruk demek.
+        let slack = Duration::from_millis(70) + self.min_delay * 5 / 4;
         let over = o.delay > self.min_delay + slack || o.loss > 0.12;
         if over {
             self.calm_since = now;

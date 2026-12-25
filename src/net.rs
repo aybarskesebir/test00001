@@ -112,6 +112,10 @@ pub struct Net {
 static NEXT: AtomicU64 = AtomicU64::new(1);
 
 fn transport() -> QuicTransportConfig {
+    // Cubic her kayıp paketi tıkanıklık sayıp hızı yarıya indirir; Wi-Fi ve
+    // uzak hatlarda %1 kayıpla 20 Mbps'lik hattı 0,5 Mbps'e düşürüyor
+    // (ölçtük). BBR gerçek kapasiteye bakar.
+    let cc = Arc::new(noq_proto::congestion::Bbr3Config::default());
     let mb = |n: u32| VarInt::from_u32(n * 1024 * 1024);
     QuicTransportConfig::builder()
         .max_idle_timeout(Some(VarInt::from_u32(12_000).into()))
@@ -121,6 +125,7 @@ fn transport() -> QuicTransportConfig {
         .stream_receive_window(mb(12))
         .receive_window(mb(24))
         .send_window(24 * 1024 * 1024)
+        .congestion_controller_factory(cc)
         .datagram_receive_buffer_size(Some(512 * 1024))
         // Hat dolduysa bayat ses paketini bekletmek yerine at.
         .datagram_send_buffer_size(24 * 1024)
