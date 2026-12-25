@@ -475,7 +475,10 @@ impl App {
             self.h.send(Cmd::LeaveVoice);
         }
         if let Some(e) = self.h.audio.shared.error.lock().as_ref() {
-            ui.painter().text(box_.center_top() - vec2(0.0, 4.0), Align2::CENTER_BOTTOM, e, kalin(13.5), KIRMIZI);
+            let g = ui.painter().layout(e.clone(), kalin(13.5), KOYU_YAZI, b.width() - 60.0);
+            let r = Rect::from_center_size(box_.center_top() - vec2(0.0, 18.0 + g.size().y * 0.5), g.size() + vec2(28.0, 16.0));
+            ui.painter().rect_filled(r, CornerRadius::same(10), KIRMIZI);
+            ui.painter().galley(r.min + vec2(14.0, 8.0), g, KOYU_YAZI);
         }
     }
 }
