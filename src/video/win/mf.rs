@@ -683,7 +683,11 @@ mod tests {
         let e = Encoder::new(sinks);
         e.configure(&EncCfg { codec: Codec::H264, w, h, fps: 30, bps: 6_000_000 });
         e.set_active(true);
-        for n in 0..45u32 {
+        // Yavaş makinede kare atlanabilir; süreye değil çıkan kareye bak.
+        let t0 = Instant::now();
+        let mut n = 0u32;
+        while got.lock().len() < 40 && t0.elapsed() < Duration::from_secs(40) {
+            n += 1;
             let mut d = vec![128u8; (w * h * 3 / 2) as usize];
             for j in 0..h {
                 for i in 0..w {
@@ -693,12 +697,17 @@ mod tests {
             e.push(Nv12Buf { w, h, data: d });
             std::thread::sleep(Duration::from_millis(34));
         }
+        let before = got.lock().len();
+        println!("{before} kare {:.1} sn'de", t0.elapsed().as_secs_f32());
         e.request_key();
-        std::thread::sleep(Duration::from_millis(700));
+        let t0 = Instant::now();
+        while !got.lock().iter().skip(before).any(|x| x.key) && t0.elapsed() < Duration::from_secs(10) {
+            std::thread::sleep(Duration::from_millis(50));
+        }
         let v = std::mem::take(&mut *got.lock());
         println!("{} kare, {} anahtar", v.len(), v.iter().filter(|x| x.key).count());
         assert!(v.len() > 25 && v[0].key);
-        assert!(v[20..].iter().any(|x| x.key), "istenince anahtar gelmedi");
+        assert!(v[before..].iter().any(|x| x.key), "istenince anahtar gelmedi");
         let mut d = MfDecoder::new().unwrap();
         let (mut n, mut last) = (0, None);
         for x in &v {

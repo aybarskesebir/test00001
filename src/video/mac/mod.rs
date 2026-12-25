@@ -252,6 +252,12 @@ mod tests {
         });
         let mut s = open(&v[0].target, sinks).unwrap();
         println!("kaynak {:?}", s.native());
+        // Çalan ses gerçekten yakalanıyor mu?
+        let play = std::thread::spawn(|| {
+            for _ in 0..4 {
+                let _ = std::process::Command::new("afplay").arg("/System/Library/Sounds/Submarine.aiff").status();
+            }
+        });
         let (w, h, _) = s.native();
         s.configure(&EncCfg { codec: Codec::Hevc, w, h, fps: 60, bps: 8_000_000 });
         s.set_active(true);
@@ -260,6 +266,7 @@ mod tests {
         s.configure(&EncCfg { codec: Codec::H264, w: 640, h: 480, fps: 30, bps: 2_000_000 });
         std::thread::sleep(Duration::from_secs(2));
         drop(s);
+        let _ = play.join();
         let v = std::mem::take(&mut *got.lock());
         println!("ekran: {} kare, ses {:?} (örnek, tepe)", v.len(), snd.lock());
         assert!(v.len() > 5 && v[0].key);
