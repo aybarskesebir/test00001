@@ -11,7 +11,7 @@ use wgpu::util::DeviceExt;
 use crate::video::VideoFrame;
 
 const SHADER: &str = r#"
-struct U { size: vec2<f32>, out: vec2<f32>, mirror: f32, radius: f32, pad: vec2<f32> };
+struct U { size: vec2<f32>, out: vec2<f32>, mirror: f32, radius: f32, crop: vec2<f32> };
 @group(0) @binding(0) var ty: texture_2d<f32>;
 @group(0) @binding(1) var tc: texture_2d<f32>;
 @group(0) @binding(2) var sm: sampler;
@@ -25,12 +25,13 @@ struct V { @builtin(position) p: vec4<f32>, @location(0) uv: vec2<f32> };
     return o;
 }
 @fragment fn fs(i: V) -> @location(0) vec4<f32> {
-    var uv = i.uv;
+    // crop < 1: kutuyu doldurmak için kenarlardan kırp
+    var uv = (i.uv - vec2(0.5)) * u.crop + vec2(0.5);
     if (u.mirror > 0.5) { uv.x = 1.0 - uv.x; }
     // 4K kareyi küçük pencerede gösterirken ince yazılar kırılmasın:
     // bir ekran pikselinin kapladığı alandan 4 örnek al.
-    let d = 0.25 / u.out;
-    let k = u.size / u.out;
+    let d = 0.25 / u.out * u.crop;
+    let k = u.size * u.crop / u.out;
     var y: f32;
     if (max(k.x, k.y) > 1.2) {
         y = (textureSample(ty, sm, uv + vec2(-d.x, -d.y)).r + textureSample(ty, sm, uv + vec2(d.x, -d.y)).r
@@ -158,11 +159,20 @@ struct Cb {
     out: [f32; 2],
     mirror: bool,
     radius: f32,
+    crop: [f32; 2],
 }
 
-pub fn paint(ui: &egui::Ui, rect: Rect, key: u64, id: u64, frame: VideoFrame, mirror: bool, radius: f32) {
+/// `cover`: görüntü kutuyu doldurur, taşan kenar kırpılır.
+#[allow(clippy::too_many_arguments)]
+pub fn paint(ui: &egui::Ui, rect: Rect, key: u64, id: u64, frame: VideoFrame, mirror: bool, radius: f32, cover: bool) {
     let k = ui.ctx().pixels_per_point();
-    let cb = Cb { key, id, frame, out: [rect.width() * k, rect.height() * k], mirror, radius: radius * k };
+    let r = (rect.width() / rect.height().max(1.0)) / (frame.w as f32 / frame.h.max(1) as f32);
+    let crop = match cover {
+        true if r > 1.0 => [1.0, 1.0 / r],
+        true => [r, 1.0],
+        false => [1.0, 1.0],
+    };
+    let cb = Cb { key, id, frame, out: [rect.width() * k, rect.height() * k], mirror, radius: radius * k, crop };
     ui.painter().add(egui_wgpu::Callback::new_paint_callback(rect, cb));
 }
 
@@ -230,7 +240,7 @@ impl CallbackTrait for Cb {
         r.tex.retain(|_, t| tick - t.seen < 240);
         let (w, h) = (self.frame.w, self.frame.h);
         let mut u = [0u8; 32];
-        for (i, v) in [w as f32, h as f32, self.out[0], self.out[1], self.mirror as u8 as f32, self.radius].iter().enumerate() {
+        for (i, v) in [w as f32, h as f32, self.out[0], self.out[1], self.mirror as u8 as f32, self.radius, self.crop[0], self.crop[1]].iter().enumerate() {
             u[i * 4..i * 4 + 4].copy_from_slice(&v.to_le_bytes());
         }
         let fresh = r.tex.get(&self.key).is_none_or(|t| t.id != self.id);

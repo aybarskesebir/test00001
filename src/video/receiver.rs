@@ -26,7 +26,12 @@ pub struct Receiver {
 }
 
 impl Receiver {
-    pub fn start(epoch: u32, need_key: impl Fn() + Send + 'static, repaint: impl Fn() + Send + 'static) -> Self {
+    pub fn start(
+        epoch: u32,
+        need_key: impl Fn() + Send + 'static,
+        slow: impl Fn() + Send + 'static,
+        repaint: impl Fn() + Send + 'static,
+    ) -> Self {
         let (tx, rx) = unbounded::<(VideoHead, Bytes)>();
         let slot = Arc::new(FrameSlot::default());
         let bytes = Arc::new(AtomicU64::new(0));
@@ -55,11 +60,24 @@ impl Receiver {
                 while let Ok((h, d)) = rx.try_recv() {
                     order.push(h, d);
                 }
+                // Çözmeye yetişemiyorsak birikeni oynatmak yerine şimdiye atla.
+                if order.ready() > 40 {
+                    log::warn!("çözücü geride kaldı, daha küçük görüntü isteniyor");
+                    order.reset();
+                    slow();
+                }
                 while let Some((h, d)) = order.pop() {
                     let r = dec.decode(h.codec, &d, h.key, h.ts_us, &mut |f, ts| {
                         s.push(f, ts);
                         repaint();
                     });
+                    // Uzun bir kuyruğu eritirken yeni gelenleri de sayabilelim.
+                    while let Ok((h, d)) = rx.try_recv() {
+                        order.push(h, d);
+                    }
+                    if order.ready() > 40 {
+                        break;
+                    }
                     if let Err(e) = r {
                         errors += 1;
                         log::warn!("kare çözülemedi ({errors}): {e:#}");
@@ -125,6 +143,19 @@ impl Order {
         self.next = Some(n + 1);
         self.since = (!self.wait.is_empty()).then(Instant::now);
         Some(r)
+    }
+
+    /// Sırası gelmiş, çözülmeyi bekleyen kare sayısı
+    fn ready(&self) -> usize {
+        let Some(mut n) = self.next else { return 0 };
+        self.wait
+            .keys()
+            .take_while(|k| {
+                let ok = **k == n;
+                n += 1;
+                ok
+            })
+            .count()
     }
 
     fn stuck(&self) -> bool {

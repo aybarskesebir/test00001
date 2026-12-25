@@ -195,6 +195,10 @@ pub enum Ctrl {
     Leave {
         room: RoomId,
     },
+    /// Bilgisayarım bu yayını çözmeye yetişemiyor, küçült
+    Slow {
+        kind: Kind,
+    },
 }
 
 /// Tek yönlü akışların ilk baytı.

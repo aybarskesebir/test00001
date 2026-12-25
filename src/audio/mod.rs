@@ -346,7 +346,13 @@ impl Engine {
                 continue;
             }
             let need_mic = self.active || self.sh.loopback.load(Ordering::Relaxed);
-            let broken = self.io.as_ref().is_some_and(|io| io.broken() || (need_mic && !io.has_mic_tried()));
+            // Açılamayan aygıtı (izin yeni verilmiş, kulaklık yeni takılmış) arada bir yeniden dene.
+            let again = Instant::now() >= retry;
+            let broken = self.io.as_ref().is_some_and(|io| {
+                io.broken()
+                    || (need_mic && !io.has_mic_tried())
+                    || (again && (!io.out_ok() || (need_mic && !io.mic_ok())))
+            });
             if broken {
                 self.io = None;
             }
@@ -366,7 +372,7 @@ impl Engine {
                 self.sh.out_ok.store(io.out_ok(), Ordering::Relaxed);
                 *self.sh.error.lock() = io.error();
                 if !io.out_ok() || (need_mic && !io.mic_ok()) {
-                    retry = Instant::now() + Duration::from_secs(3);
+                    retry = Instant::now() + Duration::from_millis(if io.waiting() { 400 } else { 3000 });
                 }
                 self.io = Some(io);
                 self.proc.reset();

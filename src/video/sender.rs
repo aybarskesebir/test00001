@@ -294,6 +294,7 @@ enum Msg {
     Add(PeerId, Connection, bool, Arc<Floor>),
     Remove(PeerId),
     NeedKey(PeerId),
+    Slow(PeerId),
     Quality(Quality),
 }
 
@@ -351,6 +352,9 @@ impl Share {
     pub fn need_key(&self, p: PeerId) {
         let _ = self.tx.send(Msg::NeedKey(p));
     }
+    pub fn slow(&self, p: PeerId) {
+        let _ = self.tx.send(Msg::Slow(p));
+    }
     pub fn quality(&self, q: Quality) {
         let _ = self.tx.send(Msg::Quality(q));
     }
@@ -375,6 +379,9 @@ async fn run(
     let mut tick = tokio::time::interval(Duration::from_millis(100));
     tick.set_missed_tick_behavior(tokio::time::MissedTickBehavior::Skip);
     let can_hevc = super::can_encode_hevc();
+    // Bilgisayar gücü yetmediği için çıkılamayan basamaklar
+    let mut floor_rung = 0usize;
+    let mut lag = 0f64;
     loop {
         let mut retune = false;
         tokio::select! {
@@ -382,6 +389,7 @@ async fn run(
                 None => break,
                 Some(Msg::Frame(e)) => {
                     let now = Instant::now();
+                    lag += (super::now_us().saturating_sub(e.ts_us) as f64 / 1000.0 - lag) * 0.05;
                     // Ayar değişirken yolda kalan eski boyuttaki kareler de geçerli, gönder.
                     let head = VideoHead {
                         kind, epoch, seq, key: e.key, codec: e.codec,
@@ -425,7 +433,14 @@ async fn run(
                         key_wanted = true;
                     }
                 }
+                Some(Msg::Slow(p)) => {
+                    if ws.contains_key(&p) && last_change.elapsed() > Duration::from_secs(3) {
+                        floor_rung = floor_rung.max(rung.unwrap_or(0) + 1).min(RUNGS.len() - 2);
+                        retune = true;
+                    }
+                }
                 Some(Msg::Quality(q)) => {
+                    floor_rung = 0;
                     quality = q;
                     rung = None;
                     retune = true;
@@ -453,6 +468,12 @@ async fn run(
                     w.floor.set(w.slot, bps as u64);
                 }
                 retune = !ws.is_empty();
+                // Kodlayıcı kareyi 60 ms'den uzun tutuyorsa ekran kartı yetişemiyor demektir.
+                if lag > 60.0 && last_change.elapsed() > Duration::from_secs(4) && let Some(r) = rung && r + 2 < RUNGS.len() {
+                    log::warn!("kodlayıcı yetişemiyor ({lag:.0} ms), bir basamak aşağı");
+                    floor_rung = r + 1;
+                    lag = 0.0;
+                }
             }
         }
         live.watchers.store(ws.len() as u32, Ordering::Relaxed);
@@ -467,7 +488,7 @@ async fn run(
             let native = src.native();
             let cap = if kind == Kind::Camera { (quality.cap().0.min(1080), quality.cap().1) } else { quality.cap() };
             let now = Instant::now();
-            let r = pick_rung(bps, cap, native, codec, rung);
+            let r = pick_rung(bps, cap, native, codec, rung).max(floor_rung);
             // Boyut değişimi göze batar; aşağı inmek için kısa, yukarı çıkmak için uzun bekle.
             let wait = match rung {
                 Some(k) if r < k => Duration::from_secs(5),

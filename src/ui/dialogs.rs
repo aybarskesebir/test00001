@@ -258,7 +258,7 @@ impl App {
                         }
                         close = title(ui, "Ayarlar");
                         let max = ctx.content_rect().height() - 170.0;
-                        egui::ScrollArea::vertical().max_height(max).show(ui, |ui| {
+                        egui::ScrollArea::vertical().max_height(max).min_scrolled_height(max.min(620.0)).show(ui, |ui| {
                             ui.set_width(w - 10.0);
                             self.settings(ui, s, dev.as_ref(), cams);
                         });

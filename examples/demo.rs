@@ -15,7 +15,7 @@ use telsiz::{
 fn boot(name: &str, hue: u8, talk: f32, repaint: core::Repaint) -> Handle {
     let dir: PathBuf = std::env::temp_dir().join(format!("telsiz-demo-{}", rand::random::<u32>()));
     let s = Store::open(dir.clone()).expect("dizin");
-    s.save_config(&Config { name: name.into(), hue, ..Default::default() }).expect("ayar");
+    s.save_config(&Config { name: name.into(), hue, noise: telsiz::store::Noise::Off, echo: false, agc: false, ..Default::default() }).expect("ayar");
     let mut n = 0u64;
     core::start(
         Opts {

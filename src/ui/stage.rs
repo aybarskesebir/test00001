@@ -212,12 +212,7 @@ impl App {
             if let Some((n, f)) = f {
                 over_video = true;
                 let inner = rc.shrink(3.0);
-                // Kutuyu doldur, taşan kenarı kırp.
-                let k = (inner.width() / f.w as f32).max(inner.height() / f.h as f32);
-                let full = Rect::from_center_size(inner.center(), vec2(f.w as f32 * k, f.h as f32 * k));
-                let mut c = ui.new_child(egui::UiBuilder::new().max_rect(inner));
-                c.set_clip_rect(inner.intersect(ui.clip_rect()));
-                video::paint(&c, full, key_of(&p.id, Kind::Camera), n, f, p.me, 0.0);
+                video::paint(ui, inner, key_of(&p.id, Kind::Camera), n, f, p.me, round.nw as f32 - 3.0, true);
                 ui.painter().rect_stroke(rc, round, Stroke::new(3.0, fill), StrokeKind::Inside);
             }
         }
@@ -329,7 +324,7 @@ impl App {
             let (w, h) = (fr.w, fr.h);
             let to = video::contain(area, w, h);
             let mirror = f.who == self.h.net.ep.id();
-            video::paint(ui, to, key_of(&f.who, f.kind), n, fr, mirror, if self.full { 0.0 } else { 14.0 });
+            video::paint(ui, to, key_of(&f.who, f.kind), n, fr, mirror, if self.full { 0.0 } else { 14.0 }, false);
             let q = match h.max(w * 9 / 16) {
                 2000.. => "4K".to_string(),
                 x => format!("{x}p"),

@@ -1019,11 +1019,14 @@ impl Core {
                 continue;
             }
             let Some(l) = self.peers.get(&p).and_then(|x| x.link.as_ref()) else { continue };
-            let (tx, rp) = (l.tx.clone(), self.repaint.clone());
+            let (tx, tx2, rp) = (l.tx.clone(), l.tx.clone(), self.repaint.clone());
             let r = Receiver::start(
                 info.epoch,
                 move || {
                     let _ = tx.send(Ctrl::NeedKey { kind: k });
+                },
+                move || {
+                    let _ = tx2.send(Ctrl::Slow { kind: k });
                 },
                 move || rp(),
             );
@@ -1350,6 +1353,11 @@ impl Core {
             Ctrl::NeedKey { kind } => {
                 if let Some((_, s)) = self.shares.get(&kind) {
                     s.need_key(p);
+                }
+            }
+            Ctrl::Slow { kind } => {
+                if let Some((_, s)) = self.shares.get(&kind) {
+                    s.slow(p);
                 }
             }
             Ctrl::FileReq { hash, offset } => {

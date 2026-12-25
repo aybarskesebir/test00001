@@ -74,6 +74,24 @@ fn pick_output(want: &Option<String>) -> Option<Device> {
     host.default_output_device()
 }
 
+#[derive(Clone, Copy, PartialEq)]
+enum Perm {
+    Ok,
+    #[allow(dead_code)]
+    Asking,
+    #[allow(dead_code)]
+    Denied,
+}
+
+const DENIED: &str = "Mikrofon izni kapalı. Sistem Ayarları > Gizlilik ve Güvenlik > Mikrofon'dan Telsiz'i aç.";
+
+fn mic_permission() -> Perm {
+    #[cfg(target_os = "macos")]
+    return mac::mic_permission();
+    #[cfg(not(target_os = "macos"))]
+    Perm::Ok
+}
+
 struct Input {
     _stream: Stream,
     rx: Consumer<f32>,
@@ -102,6 +120,8 @@ pub struct Io {
     output: Option<Output>,
     dead: Arc<AtomicBool>,
     mic_tried: bool,
+    /// İzin penceresi ekranda, cevap bekleniyor
+    waiting: bool,
     err: Option<String>,
 }
 
@@ -227,13 +247,17 @@ impl Io {
                 err = Some("Hoparlör açılamadı. Ayarlar > Ses'ten başka bir aygıt seç.".to_string());
             })
             .ok();
-        let input = if need_mic {
+        let perm = if need_mic { mic_permission() } else { Perm::Ok };
+        let input = if perm == Perm::Denied {
+            err = Some(DENIED.into());
+            None
+        } else if need_mic && perm == Perm::Ok {
             Self::open_in(s, dead.clone())
                 .map_err(|e| {
                     log::error!("mikrofon açılamadı: {e:#}");
                     let denied = e.downcast_ref::<cpal::Error>().is_some_and(|e| e.kind() == ErrorKind::PermissionDenied);
                     err = Some(if denied {
-                        "Mikrofon izni verilmemiş. Sistem ayarlarından Telsiz'e izin ver.".to_string()
+                        DENIED.to_string()
                     } else {
                         "Mikrofon açılamadı. Ayarlar > Ses'ten başka bir aygıt seç.".to_string()
                     });
@@ -242,7 +266,7 @@ impl Io {
         } else {
             None
         };
-        Self { input, output, dead, mic_tried: need_mic, err }
+        Self { input, output, dead, mic_tried: need_mic, waiting: perm == Perm::Asking, err }
     }
 
     fn open_in(s: &Settings, dead: Arc<AtomicBool>) -> Result<Input> {
@@ -292,6 +316,9 @@ impl Io {
     }
     pub fn has_mic_tried(&self) -> bool {
         self.mic_tried
+    }
+    pub fn waiting(&self) -> bool {
+        self.waiting
     }
     pub fn error(&self) -> Option<String> {
         self.err.clone()
@@ -374,6 +401,24 @@ mod mac {
         kAudioObjectPropertyScopeGlobal, kAudioObjectPropertyScopeInput, kAudioObjectSystemObject,
     };
     use objc2_core_foundation::{CFRetained, CFString};
+
+    /// İlk seferde sistemin izin penceresini açar, beklemez.
+    pub fn mic_permission() -> super::Perm {
+        use objc2_av_foundation::{AVAuthorizationStatus, AVCaptureDevice, AVMediaTypeAudio};
+        let Some(t) = (unsafe { AVMediaTypeAudio }) else { return super::Perm::Ok };
+        match unsafe { AVCaptureDevice::authorizationStatusForMediaType(t) } {
+            AVAuthorizationStatus::Authorized => super::Perm::Ok,
+            AVAuthorizationStatus::NotDetermined => {
+                static ASKED: std::sync::Once = std::sync::Once::new();
+                ASKED.call_once(|| {
+                    let b = block2::RcBlock::new(|_: objc2::runtime::Bool| {});
+                    unsafe { AVCaptureDevice::requestAccessForMediaType_completionHandler(t, &b) };
+                });
+                super::Perm::Asking
+            }
+            _ => super::Perm::Denied,
+        }
+    }
 
     unsafe extern "C" {
         fn pthread_set_qos_class_self_np(class: u32, rel: i32) -> i32;

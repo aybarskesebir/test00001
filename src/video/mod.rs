@@ -9,6 +9,8 @@ pub mod sender;
 mod mac;
 #[cfg(target_os = "macos")]
 use mac as platform;
+#[cfg(target_os = "macos")]
+pub use mac::metal;
 
 #[cfg(windows)]
 mod win;
